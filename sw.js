@@ -1,6 +1,6 @@
 // Hält eine Kopie der App bereit, damit sie auch ohne Netz startet. Immer zuerst das Netz, damit Updates sofort ankommen.
-const CACHE = "suivustwo-1";
-const FILES = ["./", "style.css", "app.js", "config.js", "net.js", "spotify.js", "recommender.js", "deezer.js", "deezer.html", "manifest.webmanifest", "icons/192.png"];
+const CACHE = "suivustwo-3";
+const FILES = ["./", "style.css", "app.js", "config.js", "net.js", "spotify.js", "recommender.js", "deezer.js", "cover.js", "name.js", "deezer.html", "manifest.webmanifest", "icons/192.png"];
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();

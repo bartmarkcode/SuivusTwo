@@ -42,6 +42,11 @@ export function tempoBonus(a, b) {
   return diff <= 0.04 ? 0.12 : diff <= 0.1 ? 0.05 : -0.05;
 }
 
+/** Liefert zu einem Wert seinen Platz unter allen: 0 = kleinster, 1 = größter. */
+export function placeIn(values) {
+  return (v) => values.reduce((sum, x) => sum + (x < v ? 1 : x === v ? 0.5 : 0), 0) / values.length;
+}
+
 export function bestMatch(c, hits) {
   const k = titleKey(c.title), alt = isAltVersion(c.title);
   return hits.find((s) => titleKey(s.title) === k && isAltVersion(s.title) === alt && s.artists.some((a) => sameArtist(a, c.artist))) ?? null;
@@ -57,6 +62,12 @@ const topSongs = (total) => Math.max(4, Math.ceil(total / 10));
 const maxSearches = (total) => Math.max(60, total * 2);
 const perArtist = (total) => Math.max(2, Math.ceil(total / 20));
 
+// Regler „Bekannt – Geheimtipps“ (gems von -2 bis 2): so stark zählt die Bekanntheit je Stufe, 0 lässt alles, wie es ist.
+// Richtung Geheimtipps stärker, weil gemeinsame Hördaten von sich aus Hits bevorzugen.
+const FAME_WEIGHT = 0.4, GEMS_WEIGHT = 0.6;
+const FAME_LOOKUPS = 60;
+const SMALL_ARTISTS = 10; // zusätzliche kleinere Künstler je Stufe Richtung Geheimtipps
+
 const isIsrc = (s) => /^[A-Za-z0-9]{12}$/.test(s);
 const list = (x) => (Array.isArray(x) ? x.filter(Boolean) : []);
 
@@ -71,14 +82,14 @@ export class Recommender {
   }
 
   /** Liefert den Ausgangssong plus ähnliche Songs, zusammen höchstens `total`. */
-  async build(origin, total, progress, signal) {
+  async build(origin, total, gems, progress, signal) {
     progress("Ähnliche Songs suchen …");
-    const ranked = await this.rank(origin, total, progress, signal);
+    const ranked = await this.rank(origin, total, gems, progress, signal);
     progress("Songs bei Spotify nachschlagen …");
     return this.pick(origin, ranked, total, progress, signal);
   }
 
-  async rank(origin, total, progress, signal) {
+  async rank(origin, total, gems, progress, signal) {
     const pool = new Map();
     const add = (c) => {
       if (!c.title?.trim() || !c.artist?.trim()) return;
@@ -89,9 +100,10 @@ export class Recommender {
       old.score = Math.max(old.score, c.score) + 0.05; // von mehreren Quellen bestätigt
       old.deezerId ||= c.deezerId;
       old.isrc ||= c.isrc;
+      old.plays = Math.max(old.plays, c.plays);
     };
-    const none = { bpm: 0, related: [], near: new Set(), candidates: [] };
-    const [lb, dz] = await Promise.all([quiet(this.#listenBrainz(origin, signal), []), quiet(this.#deezer(origin, topSongs(total), signal), none)]);
+    const none = { bpm: 0, related: [], near: new Set(), fans: new Map(), candidates: [] };
+    const [lb, dz] = await Promise.all([quiet(this.#listenBrainz(origin, signal), []), quiet(this.#deezer(origin, topSongs(total), gems, signal), none)]);
     lb.forEach(add);
     dz.candidates.forEach(add);
 
@@ -102,6 +114,10 @@ export class Recommender {
       else if (byOrigin(c.artist)) c.score += 0.15;
       // Welthits werden mit allem zusammen gehört. Gehört der Künstler nicht zum musikalischen Umfeld, zählt das wenig.
       else if (dz.related.length >= 8 && !parts(c.artist).some((p) => dz.near.has(p))) c.score *= 0.45;
+    }
+    if (gems) {
+      progress("Bekanntheit vergleichen …");
+      await this.#weighFame([...pool.values()], dz.fans, gems, signal);
     }
 
     const originAlt = isAltVersion(origin.title), originKey = titleKey(origin.title);
@@ -115,6 +131,21 @@ export class Recommender {
       ranked.sort((a, b) => b.score - a.score);
     }
     return ranked;
+  }
+
+  /** Bekannt ist, was im Vergleich zu den anderen Kandidaten viel gehört wird oder von einem Künstler mit vielen Fans stammt. */
+  async #weighFame(candidates, fans, gems, signal) {
+    const fansOf = (c) => Math.max(0, ...parts(c.artist).map((p) => fans.get(p) ?? 0));
+    // Songs aus den Hördaten kommen ohne Angabe zur Bekanntheit
+    const unknown = candidates.filter((c) => !c.plays).sort((a, b) => b.score - a.score).slice(0, FAME_LOOKUPS);
+    await Promise.all(unknown.map((c) => quiet(this.#dzFind(c.title, c.artist, signal).then((t) => { c.plays = t?.rank || 0; c.deezerId ||= t?.id ?? 0; }), null)));
+    const byPlays = placeIn(candidates.map((c) => c.plays).filter(Boolean));
+    const byFans = placeIn(candidates.map(fansOf).filter(Boolean));
+    for (const c of candidates) {
+      if (!c.plays && !fansOf(c)) continue;
+      const fame = Math.max(c.plays ? byPlays(c.plays) : 0, fansOf(c) ? byFans(fansOf(c)) : 0);
+      c.score -= gems * (gems > 0 ? GEMS_WEIGHT : FAME_WEIGHT) * (2 * fame - 1);
+    }
   }
 
   // ---------- ListenBrainz / MusicBrainz ----------
@@ -156,7 +187,7 @@ export class Recommender {
       rows.push(...list(await this.#get(`https://labs.api.listenbrainz.org/similar-recordings/json?recording_mbids=${encodeURIComponent(id)}&algorithm=${LB_ALGORITHM}`, signal)));
     const max = Math.max(0, ...rows.map((r) => r.score || 0));
     if (!max) return [];
-    return rows.map((r) => ({ title: r.recording_name ?? "", artist: r.artist_credit_name ?? "", isrc: "", deezerId: 0, score: Math.sqrt((r.score || 0) / max) }));
+    return rows.map((r) => ({ title: r.recording_name ?? "", artist: r.artist_credit_name ?? "", isrc: "", deezerId: 0, plays: 0, score: Math.sqrt((r.score || 0) / max) }));
   }
 
   // ---------- Deezer ----------
@@ -178,8 +209,8 @@ export class Recommender {
     return list(r?.data).find((t) => titleKey(t.title) === titleKey(title) && sameArtist(t.artist?.name ?? "", artist)) ?? null;
   }
 
-  async #deezer(origin, top, signal) {
-    const info = { bpm: 0, related: [], near: new Set(), candidates: [] }; // near: Radio und Verwandte der Verwandten
+  async #deezer(origin, top, gems, signal) {
+    const info = { bpm: 0, related: [], near: new Set(), fans: new Map(), candidates: [] }; // near: Radio und Verwandte der Verwandten
     const artist = origin.artists[0] ?? "";
     let track = isIsrc(origin.isrc) ? await this.#dz("/track/isrc:" + origin.isrc, signal) : null;
     if (!track) {
@@ -194,7 +225,7 @@ export class Recommender {
       if (!artistId) return info;
     }
 
-    const push = (t, score) => info.candidates.push({ title: t.title ?? "", artist: t.artist?.name ?? "", isrc: t.isrc ?? "", deezerId: t.id ?? 0, score });
+    const push = (t, score) => info.candidates.push({ title: t.title ?? "", artist: t.artist?.name ?? "", isrc: t.isrc ?? "", deezerId: t.id ?? 0, plays: t.rank || 0, score });
     const [radio, rel] = await Promise.all([this.#dz(`/artist/${artistId}/radio?limit=40`, signal), this.#dz(`/artist/${artistId}/related?limit=20`, signal)]);
     const related = list(rel?.data);
     info.related = related.map((a) => a.name);
@@ -205,7 +236,15 @@ export class Recommender {
       Promise.all(related.map((a) => this.#dz(`/artist/${a.id}/top?limit=${top}`, signal))),
     ]);
     for (const songs of tops) list(songs?.data).forEach((t, i) => push(t, 0.28 - 0.03 * i));
-    for (const s of second) for (const a of list(s?.data)) info.near.add(key(a.name));
+    const around = second.flatMap((s) => list(s?.data));
+    for (const a of around) info.near.add(key(a.name));
+    for (const a of [...related, ...around]) info.fans.set(key(a.name), a.nb_fan || 0);
+
+    if (gems > 0) {
+      const found = smallArtists(around, new Set([artistId, ...related.map((a) => a.id)])).slice(0, SMALL_ARTISTS * gems);
+      const songs = await Promise.all(found.map((x) => this.#dz(`/artist/${x.id}/top?limit=${top}`, signal)));
+      found.forEach((x, n) => list(songs[n]?.data).forEach((t, i) => push(t, 0.28 - 0.03 * i + 0.2 * x.closeness)));
+    }
     return info;
   }
 
@@ -253,6 +292,20 @@ export class Recommender {
     const hit = bestMatch(c, await this.spotify.search(`track:"${quote(clean(c.title))}" artist:"${quote(c.artist)}"`, 5, 0, signal));
     return hit ?? bestMatch(c, await this.spotify.search(c.isrc ? "isrc:" + c.isrc : `${c.artist} ${clean(c.title)}`, 5, 0, signal));
   }
+}
+
+/** Die weniger bekannte Hälfte der Künstler aus dem weiteren Umfeld, zuerst die mit den meisten Verbindungen zum Ausgangskünstler. */
+export function smallArtists(around, known) {
+  const seen = new Map();
+  for (const a of around) {
+    if (known.has(a.id)) continue;
+    const old = seen.get(a.id);
+    if (old) old.links++; else seen.set(a.id, { id: a.id, fans: a.nb_fan || 0, links: 1 });
+  }
+  const all = [...seen.values()];
+  const median = all.map((a) => a.fans).sort((a, b) => a - b)[Math.floor(all.length / 2)];
+  const most = Math.max(1, ...all.map((a) => a.links));
+  return all.filter((a) => a.fans <= median).sort((a, b) => b.links - a.links).map((a) => ({ id: a.id, closeness: a.links / most }));
 }
 
 const quote = (s) => s.replace(/"/g, " ");

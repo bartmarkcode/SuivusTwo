@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self' https://api.spotify.com https://accounts.spotify.com https://open.spotify.com https://musicbrainz.org https://labs.api.listenbrainz.org; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self' https://api.spotify.com https://accounts.spotify.com https://open.spotify.com https://musicbrainz.org https://labs.api.listenbrainz.org; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Aus einem Spotify-Song wird eine Playlist mit ähnlichen Songs.">
 <meta name="theme-color" content="#1D1626">
@@ -47,8 +47,19 @@
           <label><input type="radio" name="size" value="100"><span>100</span></label>
         </div>
       </fieldset>
+      <div id="taste">
+        <label for="gems">Auswahl</label>
+        <output id="gemsText" for="gems"></output>
+        <input id="gems" type="range" min="-2" max="2" step="1" value="0">
+        <span aria-hidden="true">Bekannt</span>
+        <span aria-hidden="true">Geheimtipps</span>
+      </div>
       <button id="create" class="primary">Playlist erstellen</button>
       <button type="button" id="cancel" class="quiet">Abbrechen</button>
+      <div id="coverHint" class="note">
+        <p>Neu: Deine Playlists bekommen ein eigenes Cover. Dafür musst du der App in Spotify einmal neu zustimmen.</p>
+        <button type="button" id="allowCover" class="quiet">Neu zustimmen</button>
+      </div>
     </form>
 
     <div id="busy">
@@ -76,9 +87,40 @@
   <footer>
     <p id="account" class="muted"></p>
     <button id="switch" class="link">Konto wechseln</button>
+    <button id="openSettings" class="link">Einstellungen</button>
     <button id="openSetup" class="link">Einrichtung</button>
     <button id="install" class="link">Auf den Startbildschirm</button>
   </footer>
+</div>
+
+<div id="settings" hidden>
+  <h1>Einstellungen</h1>
+  <form id="settingsForm" novalidate>
+    <h2><label for="nameTemplate">Name neuer Playlists</label></h2>
+    <input id="nameTemplate" type="text" autocomplete="off" spellcheck="false" maxlength="100" enterkeyhint="done" aria-describedby="nameHelp">
+    <p id="nameHelp" class="muted">Was in eckigen Klammern steht, setzt die App bei jeder Playlist passend ein. Tippe zum Einfügen:</p>
+    <div id="nameTokens" class="chips">
+      <button type="button" class="quiet" value="[Song]">Song</button>
+      <button type="button" class="quiet" value="[Künstler]">Künstler</button>
+      <button type="button" class="quiet" value="[Anzahl]">Anzahl</button>
+      <button type="button" class="quiet" value="[Datum]">Datum</button>
+    </div>
+    <div class="note">
+      <p class="muted">So sieht es aus:</p>
+      <p id="namePreview" role="status"></p>
+    </div>
+    <h2>Vorlagen</h2>
+    <div id="namePresets" class="chips">
+      <button type="button" class="quiet" value="Ähnlich wie [Song]">Ähnlich wie [Song]</button>
+      <button type="button" class="quiet" value="SuivusTwo: [Song]">SuivusTwo: [Song]</button>
+      <button type="button" class="quiet" value="[Song] – [Künstler]">[Song] – [Künstler]</button>
+      <button type="button" class="quiet" value="[Song] Mix">[Song] Mix</button>
+      <button type="button" class="quiet" value="[Anzahl] Songs wie [Song]">[Anzahl] Songs wie [Song]</button>
+      <button type="button" class="quiet" value="[Song] ([Datum])">[Song] ([Datum])</button>
+    </div>
+    <button class="primary wide">Speichern</button>
+    <button type="button" id="closeSettings" class="quiet wide">Zurück</button>
+  </form>
 </div>
 
 <div id="setup" hidden>

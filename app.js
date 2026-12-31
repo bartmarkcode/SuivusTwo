@@ -1,10 +1,14 @@
 import { CLIENT_ID } from "./config.js";
+import { makeCover } from "./cover.js";
+import { DEFAULT_NAME, fillName } from "./name.js";
 import { AppError, isAbort } from "./net.js";
 import { Recommender } from "./recommender.js";
 import { LoginRequired, Spotify, isClientId, isSongLink, resolveTrackId } from "./spotify.js";
 
 const PENDING = "suivustwo.pendingLink";
 const SIZE = "suivustwo.size";
+const GEMS = "suivustwo.gems";
+const NAME = "suivustwo.name";
 const $ = (id) => document.getElementById(id);
 
 // Zugleich die Redirect URI: der Ordner, in dem die App liegt
@@ -31,15 +35,16 @@ function refresh() {
   show("busy", busy);
   show("switch", loggedIn);
   show("install", !standalone());
-  $("switch").disabled = $("openSetup").disabled = busy;
-  $("link").readOnly = $("sizes").disabled = busy;
+  $("switch").disabled = $("openSettings").disabled = $("openSetup").disabled = busy;
+  $("link").readOnly = $("sizes").disabled = $("gems").disabled = busy;
+  show("coverHint", !busy && !spotify.canSetCover);
   if (!loggedIn) $("account").textContent = "Kein Spotify-Konto verbunden";
   $("empty").textContent = busy ? "Deine Playlist entsteht …\nLass die App so lange geöffnet."
     : loggedIn ? "So kommst du an den Link: Tippe in Spotify beim Song auf „…“, dann „Teilen“ und „Link kopieren“."
     : "Die fertige Playlist erscheint hier und direkt in Spotify.";
 }
 
-function showMain() { show("setup", false); show("main", true); refresh(); }
+function showMain() { show("setup", false); show("settings", false); show("main", true); refresh(); }
 
 const standalone = () => matchMedia("(display-mode: standalone)").matches || Boolean(navigator.standalone);
 const isIos = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -103,13 +108,15 @@ function picture(url) {
   return img;
 }
 
-function showResult(playlist, songs, size) {
-  const cover = https(songs[0].largeCover);
+/** `made`: selbst gestaltetes Cover in Base64, "" wenn es keines gibt. `coverFailed`: Es sollte eines geben. */
+function showResult(playlist, songs, size, made, coverFailed) {
+  const cover = made ? "data:image/jpeg;base64," + made : https(songs[0].largeCover);
   $("cover").hidden = !cover;
   if (cover) $("cover").src = cover;
   $("name").textContent = playlist.name;
   $("info").textContent = `${songs.length} Songs, ${totalLength(songs.reduce((sum, s) => sum + s.durationMs, 0))}, jetzt in deiner Spotify-Bibliothek.`
-    + (songs.length < size ? " Mehr passende waren nicht zu finden." : "");
+    + (songs.length < size ? " Mehr passende waren nicht zu finden." : "")
+    + (coverFailed ? " Das eigene Cover hat diesmal nicht geklappt." : "");
   $("open").href = playlist.url;
   $("songs").replaceChildren(...songs.map((s, i) => {
     const li = document.createElement("li");
@@ -167,6 +174,59 @@ for (const input of sizeInputs) {
   input.addEventListener("change", () => localStorage.setItem(SIZE, input.value));
 }
 
+// ---------- Bekannt oder Geheimtipps ----------
+
+const GEMS_TEXT = ["Vor allem Bekanntes", "Eher Bekanntes", "Ausgewogen", "Eher Geheimtipps", "Vor allem Geheimtipps"];
+const chosenGems = () => Number($("gems").value);
+
+function describeGems() {
+  const text = GEMS_TEXT[chosenGems() + 2];
+  $("gemsText").textContent = text;
+  $("gems").setAttribute("aria-valuetext", text);
+}
+
+$("gems").value = localStorage.getItem(GEMS) ?? "0";
+describeGems();
+$("gems").addEventListener("input", () => { describeGems(); localStorage.setItem(GEMS, $("gems").value); });
+
+// ---------- Name der Playlist ----------
+
+const EXAMPLE = { title: "Blinding Lights", artists: ["The Weeknd"] };
+const MAX_NAME = 100;
+const nameTemplate = () => localStorage.getItem(NAME) || DEFAULT_NAME;
+
+function setTemplate(text) {
+  $("nameTemplate").value = text;
+  previewName();
+}
+
+function previewName() { $("namePreview").textContent = limit(fillName($("nameTemplate").value, EXAMPLE, chosenSize()), MAX_NAME); }
+
+function showSettings() {
+  setTemplate(nameTemplate());
+  show("main", false);
+  show("settings", true);
+  scrollTo(0, 0);
+}
+
+$("openSettings").addEventListener("click", showSettings);
+$("closeSettings").addEventListener("click", showMain);
+$("nameTemplate").addEventListener("input", previewName);
+for (const b of document.querySelectorAll("#namePresets button")) b.addEventListener("click", () => setTemplate(b.value));
+for (const b of document.querySelectorAll("#nameTokens button")) {
+  b.addEventListener("click", () => {
+    const box = $("nameTemplate");
+    if (box.value.length - (box.selectionEnd - box.selectionStart) + b.value.length > box.maxLength) return;
+    box.setRangeText(b.value, box.selectionStart, box.selectionEnd, "end");
+    previewName();
+  });
+}
+$("settingsForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  localStorage.setItem(NAME, $("nameTemplate").value.trim()); // leer: wieder der Standardname
+  showMain();
+});
+
 // ---------- Playlist erstellen ----------
 
 const limit = (s, max) => ([...s].length <= max ? s : [...s].slice(0, max - 1).join("") + "…");
@@ -175,7 +235,7 @@ async function create() {
   if (running) return;
   const link = $("link").value.trim();
   if (!link) return error("Füge zuerst einen Spotify-Songlink ein.");
-  const size = chosenSize();
+  const size = chosenSize(), gems = chosenGems();
   const cancel = running = new AbortController();
   const progress = (text) => { $("progress").textContent = text; };
   progress("Song laden …");
@@ -191,12 +251,20 @@ async function create() {
     const origin = link === previewLink && previewSong ? previewSong : await spotify.track(await resolveTrackId(link, signal), signal);
     showPreview(link, origin);
     progress(`Ähnliche Songs zu „${origin.title}“ suchen …`);
-    const songs = await recommender.build(origin, size, progress, signal);
+    const songs = await recommender.build(origin, size, gems, progress, signal);
     if (songs.length < 2) throw new AppError("Zu diesem Song wurden keine ähnlichen Songs gefunden. Es wurde keine Playlist angelegt. Versuche es mit einem bekannteren Song.");
+    const wantCover = spotify.canSetCover;
+    let cover = "";
+    if (wantCover) {
+      progress("Cover gestalten …");
+      cover = await makeCover(songs);
+      signal.throwIfAborted();
+    }
     progress("Playlist in Spotify anlegen …");
-    const playlist = await spotify.createPlaylist(limit("Ähnlich wie " + origin.title, 100),
+    const playlist = await spotify.createPlaylist(limit(fillName(nameTemplate(), origin, songs.length), MAX_NAME),
       limit(`${songs.length} Songs, ausgehend von „${origin.title}“ von ${origin.artists.join(", ")}. Erstellt mit SuivusTwo.`, 300), songs, signal);
-    showResult(playlist, songs, size);
+    if (cover && !await spotify.trySetCover(playlist.id, cover)) cover = "";
+    showResult(playlist, songs, size, cover, wantCover && !cover);
     $("link").value = "";
     showPreview("", null);
     done = true;
@@ -224,6 +292,12 @@ $("paste").addEventListener("click", async () => {
 });
 $("loginButton").addEventListener("click", async () => {
   error(null);
+  try { await spotify.beginLogin(); } catch (e) { error(describe(e)); }
+});
+$("allowCover").addEventListener("click", async () => {
+  error(null);
+  const link = $("link").value.trim();
+  if (link) sessionStorage.setItem(PENDING, link); // nach der Rückkehr wieder eintragen
   try { await spotify.beginLogin(); } catch (e) { error(describe(e)); }
 });
 $("switch").addEventListener("click", () => { spotify.logout(); error(null); clearResult(); refresh(); });

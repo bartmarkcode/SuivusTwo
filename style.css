@@ -106,6 +106,19 @@ header p { margin-top: 4px; }
 #sizes input:checked + span { border-color: var(--accent); background: var(--accent); color: #22150a; font-weight: 650; }
 #sizes input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 3px; }
 #sizes:disabled { opacity: .5; }
+
+#taste { display: grid; grid-template-columns: 1fr auto; }
+#taste label { margin: 0; }
+#taste output { color: var(--accent); }
+#taste span { color: var(--muted); font-size: .875rem; }
+#taste span:last-child { justify-self: end; }
+#gems { grid-column: 1 / 3; appearance: none; -webkit-appearance: none; min-height: 44px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+#gems::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--raised); }
+#gems::-moz-range-track { height: 6px; border-radius: 3px; background: var(--raised); }
+#gems::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px; border: 0; border-radius: 50%; background: var(--accent); }
+#gems::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--accent); }
+#gems:focus-visible { box-shadow: none; outline: 2px solid var(--text); outline-offset: 0; }
+#gems:disabled { opacity: .5; cursor: default; }
 #sizes:disabled input { cursor: default; }
 
 .bar { height: 3px; border-radius: 2px; background: var(--raised); overflow: hidden; }
@@ -135,11 +148,20 @@ main { flex: 1; padding: 28px var(--edge) 40px; background: var(--panel); }
 
 /* ---------- Einrichtung und Hinweise ---------- */
 
-#setup { max-width: 640px; margin: 0 auto; padding: 32px var(--edge) 48px; }
+#setup, #settings { max-width: 640px; margin: 0 auto; padding: 32px var(--edge) 48px; }
 #ownSteps, #invited { margin-top: 8px; }
 #invited { margin-bottom: 20px; }
 .note { margin-top: 16px; padding: 14px 16px; border-radius: 10px; background: var(--panel); }
-#setup h2 { margin: 32px 0 6px; font-size: 1.1rem; }
+#coverHint { margin-top: 4px; }
+#coverHint button { margin-top: 12px; width: 100%; }
+#setup h2, #settings h2 { margin: 32px 0 6px; font-size: 1.1rem; }
+#settings label { margin: 0; }
+#nameHelp { margin: 12px 0 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { min-height: 44px; padding: 6px 14px; }
+#namePreview { font-weight: 650; overflow-wrap: anywhere; }
+.wide { width: 100%; margin-top: 14px; }
+#namePresets { margin-bottom: 18px; }
 #setup p + .field, #setup p + a, #shareSetup button { margin-top: 12px; }
 #setup label { margin-bottom: 12px; }
 #setupForm .error { margin-top: 10px; }

@@ -4,7 +4,8 @@ export class LoginRequired extends AppError {}
 
 const API = "https://api.spotify.com/v1";
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
-const SCOPES = "playlist-modify-private playlist-modify-public";
+const COVER_SCOPE = "ugc-image-upload";
+const SCOPES = "playlist-modify-private playlist-modify-public " + COVER_SCOPE;
 const KEY = "suivustwo.";
 
 export const isClientId = (s) => /^[0-9a-f]{32}$/i.test(s ?? "");
@@ -60,7 +61,7 @@ function toSong(t) {
     id: t?.id ?? "", uri: t?.uri ?? "", title: t?.name ?? "",
     artists: (t?.artists ?? []).map((a) => a.name).filter(Boolean),
     isrc: t?.external_ids?.isrc ?? "", durationMs: t?.duration_ms ?? 0,
-    cover: images.at(-1)?.url ?? "", largeCover: (images.at(-2) ?? images[0])?.url ?? "",
+    cover: images.at(-1)?.url ?? "", largeCover: (images.at(-2) ?? images[0])?.url ?? "", fullCover: images[0]?.url ?? "",
   };
 }
 
@@ -74,6 +75,8 @@ export class Spotify {
   get clientId() { const own = read("clientId"); return isClientId(own) ? own : this.preset; }
   get session() { const s = read("session"); return s?.refresh && s.clientId === this.clientId ? s : null; }
   get loggedIn() { return this.clientId !== "" && this.session !== null; }
+  /** Anmeldungen aus der Zeit vor den eigenen Covern haben diese Erlaubnis noch nicht. */
+  get canSetCover() { return (this.session?.scope ?? "").split(" ").includes(COVER_SCOPE); }
 
   setClientId(id) {
     if (id === this.clientId) return;
@@ -110,7 +113,7 @@ export class Spotify {
     }
     const r = await this.#token({ grant_type: "authorization_code", code: params.get("code"), redirect_uri: this.redirectUri, client_id: login.clientId, code_verifier: login.verifier });
     if (!r.ok) throw new AppError(`Spotify hat die Anmeldung abgelehnt (${r.json?.error ?? "Status " + r.status}). Prüfe die Client-ID und versuche es noch einmal.`);
-    this.#store(r.json, "", login.clientId);
+    this.#store(r.json, { refresh: "", scope: SCOPES, clientId: login.clientId });
     return true;
   }
 
@@ -118,9 +121,10 @@ export class Spotify {
     return request(TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString(), signal });
   }
 
-  #store(json, oldRefresh, clientId) {
+  /** `old` ergänzt, was Spotify nur bei Änderungen mitschickt. */
+  #store(json, old) {
     if (!json?.access_token) throw new AppError("Spotify hat eine unerwartete Antwort geschickt. Versuche es noch einmal.");
-    write("session", { access: json.access_token, refresh: json.refresh_token || oldRefresh, expires: Date.now() + json.expires_in * 1000, clientId });
+    write("session", { access: json.access_token, refresh: json.refresh_token || old.refresh, expires: Date.now() + json.expires_in * 1000, clientId: old.clientId, scope: json.scope ?? old.scope ?? "" });
   }
 
   /** Nur eine Erneuerung gleichzeitig, auch über mehrere Tabs, denn Spotify kann den Refresh-Token austauschen. */
@@ -141,7 +145,7 @@ export class Spotify {
       if (!s) throw new LoginRequired("Verbinde zuerst dein Spotify-Konto.");
       if (fresh(s)) return s.access;
       const r = await this.#token({ grant_type: "refresh_token", refresh_token: s.refresh, client_id: s.clientId }, signal);
-      if (r.ok) { this.#store(r.json, s.refresh, s.clientId); return this.session.access; }
+      if (r.ok) { this.#store(r.json, s); return this.session.access; }
       if (r.json?.error === "invalid_grant") {
         this.logout();
         throw new LoginRequired("Deine Spotify-Anmeldung ist abgelaufen. Verbinde dein Konto neu.");
@@ -152,13 +156,13 @@ export class Spotify {
 
   // ---------- Web-API ----------
 
-  async #call(method, path, body, signal) {
+  async #call(method, path, body, signal, type = "application/json") {
     let rejected = null;
     for (let attempt = 0; ; attempt++) {
       const token = await this.#accessToken(rejected, signal);
       const r = await request(API + path, {
-        method, signal, body: body && JSON.stringify(body),
-        headers: { Authorization: "Bearer " + token, ...(body && { "Content-Type": "application/json" }) },
+        method, signal, body: body && (type === "application/json" ? JSON.stringify(body) : body),
+        headers: { Authorization: "Bearer " + token, ...(body && { "Content-Type": type }) },
       });
       if (r.ok) return r.json;
 
@@ -168,8 +172,8 @@ export class Spotify {
         if (attempt < 4 && r.retryAfter <= 30) { await sleep((r.retryAfter || attempt + 1) * 1000, signal); continue; }
         throw new AppError("Spotify bremst gerade zu viele Anfragen. Warte ein paar Minuten und versuche es noch einmal.");
       }
-      // Schreibzugriffe bei Serverfehlern nicht wiederholen, sonst entstehen doppelte Playlists.
-      if (r.status >= 500 && attempt < 2 && method === "GET") { await sleep(800, signal); continue; }
+      // Anlegen bei Serverfehlern nicht wiederholen, sonst entstehen doppelte Playlists.
+      if (r.status >= 500 && attempt < 2 && method !== "POST") { await sleep(800, signal); continue; }
 
       if (r.status === 401) { this.logout(); throw new LoginRequired("Deine Spotify-Anmeldung ist nicht mehr gültig. Verbinde dein Konto neu."); }
       if (r.status === 403) throw new AppError("Spotify verweigert den Zugriff. Gehört die Client-ID dir, prüfe, ob du mit demselben Konto angemeldet bist und Premium hast. Gehört sie jemand anderem, muss diese Person dich im Spotify-Dashboard unter „User Management“ freischalten.");
@@ -197,6 +201,12 @@ export class Spotify {
       if (!(e instanceof AppError)) throw e;
       throw new AppError(`Die Playlist „${name}“ wurde angelegt, aber die Songs konnten nicht hinzugefügt werden. ${e.message}`);
     }
-    return { name, url: "https://open.spotify.com/playlist/" + encodeURIComponent(p.id) };
+    return { id: p.id, name, url: "https://open.spotify.com/playlist/" + encodeURIComponent(p.id) };
+  }
+
+  /** `jpeg` in Base64. Das Cover ist nur eine Zugabe: Klappt es nicht, bleibt die Playlist, wie sie ist. */
+  async trySetCover(playlistId, jpeg) {
+    try { await this.#call("PUT", `/playlists/${playlistId}/images`, jpeg, undefined, "image/jpeg"); return true; }
+    catch (e) { if (e instanceof AppError) return false; throw e; }
   }
 }
