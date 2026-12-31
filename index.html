@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self' https://api.spotify.com https://accounts.spotify.com https://open.spotify.com https://musicbrainz.org https://labs.api.listenbrainz.org; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Aus einem Spotify-Song wird eine Playlist mit 20 ähnlichen Songs.">
+<meta name="description" content="Aus einem Spotify-Song wird eine Playlist mit ähnlichen Songs.">
 <meta name="theme-color" content="#1D1626">
 <meta name="apple-mobile-web-app-title" content="SuivusTwo">
 <title>SuivusTwo</title>
@@ -21,7 +21,7 @@
   <div class="side">
     <header>
       <h1>SuivusTwo</h1>
-      <p class="muted">Aus einem Song wird eine Playlist mit 20 ähnlichen Songs.</p>
+      <p class="muted">Aus einem Song wird eine Playlist mit ähnlichen Songs.</p>
     </header>
 
     <section id="login">
@@ -35,6 +35,18 @@
         <input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="error">
         <button type="button" id="paste" class="quiet">Einfügen</button>
       </div>
+      <div id="preview" role="status" hidden></div>
+      <fieldset id="sizes">
+        <legend>Anzahl Songs</legend>
+        <div>
+          <label><input type="radio" name="size" value="5"><span>5</span></label>
+          <label><input type="radio" name="size" value="10"><span>10</span></label>
+          <label><input type="radio" name="size" value="15"><span>15</span></label>
+          <label><input type="radio" name="size" value="20" checked><span>20</span></label>
+          <label><input type="radio" name="size" value="50"><span>50</span></label>
+          <label><input type="radio" name="size" value="100"><span>100</span></label>
+        </div>
+      </fieldset>
       <button id="create" class="primary">Playlist erstellen</button>
       <button type="button" id="cancel" class="quiet">Abbrechen</button>
     </form>

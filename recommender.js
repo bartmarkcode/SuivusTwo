@@ -51,6 +51,12 @@ export function bestMatch(c, hits) {
 
 const LB_ALGORITHM = "session_based_days_7500_session_300_contribution_5_threshold_15_limit_50_skip_30";
 const TEMPO_CANDIDATES = 36;
+
+// Große Playlists brauchen mehr Kandidaten, mehr Suchen und mehr Songs je Künstler. Bis 20 Songs gelten die Grundwerte.
+const topSongs = (total) => Math.max(4, Math.ceil(total / 10));
+const maxSearches = (total) => Math.max(60, total * 2);
+const perArtist = (total) => Math.max(2, Math.ceil(total / 20));
+
 const isIsrc = (s) => /^[A-Za-z0-9]{12}$/.test(s);
 const list = (x) => (Array.isArray(x) ? x.filter(Boolean) : []);
 
@@ -67,12 +73,12 @@ export class Recommender {
   /** Liefert den Ausgangssong plus ähnliche Songs, zusammen höchstens `total`. */
   async build(origin, total, progress, signal) {
     progress("Ähnliche Songs suchen …");
-    const ranked = await this.rank(origin, progress, signal);
+    const ranked = await this.rank(origin, total, progress, signal);
     progress("Songs bei Spotify nachschlagen …");
     return this.pick(origin, ranked, total, progress, signal);
   }
 
-  async rank(origin, progress, signal) {
+  async rank(origin, total, progress, signal) {
     const pool = new Map();
     const add = (c) => {
       if (!c.title?.trim() || !c.artist?.trim()) return;
@@ -85,7 +91,7 @@ export class Recommender {
       old.isrc ||= c.isrc;
     };
     const none = { bpm: 0, related: [], near: new Set(), candidates: [] };
-    const [lb, dz] = await Promise.all([quiet(this.#listenBrainz(origin, signal), []), quiet(this.#deezer(origin, signal), none)]);
+    const [lb, dz] = await Promise.all([quiet(this.#listenBrainz(origin, signal), []), quiet(this.#deezer(origin, topSongs(total), signal), none)]);
     lb.forEach(add);
     dz.candidates.forEach(add);
 
@@ -172,7 +178,7 @@ export class Recommender {
     return list(r?.data).find((t) => titleKey(t.title) === titleKey(title) && sameArtist(t.artist?.name ?? "", artist)) ?? null;
   }
 
-  async #deezer(origin, signal) {
+  async #deezer(origin, top, signal) {
     const info = { bpm: 0, related: [], near: new Set(), candidates: [] }; // near: Radio und Verwandte der Verwandten
     const artist = origin.artists[0] ?? "";
     let track = isIsrc(origin.isrc) ? await this.#dz("/track/isrc:" + origin.isrc, signal) : null;
@@ -196,9 +202,9 @@ export class Recommender {
 
     const [second, tops] = await Promise.all([
       Promise.all(related.map((a) => this.#dz(`/artist/${a.id}/related?limit=20`, signal))),
-      Promise.all(related.map((a) => this.#dz(`/artist/${a.id}/top?limit=4`, signal))),
+      Promise.all(related.map((a) => this.#dz(`/artist/${a.id}/top?limit=${top}`, signal))),
     ]);
-    for (const top of tops) list(top?.data).forEach((t, i) => push(t, 0.28 - 0.03 * i));
+    for (const songs of tops) list(songs?.data).forEach((t, i) => push(t, 0.28 - 0.03 * i));
     for (const s of second) for (const a of list(s?.data)) info.near.add(key(a.name));
     return info;
   }
@@ -220,13 +226,13 @@ export class Recommender {
     const first = (s) => key(s.artists[0] ?? "");
 
     // Obergrenze, damit ein schwieriger Song nicht das Spotify-Kontingent leert
-    const pool = ranked.slice(0, 60);
+    const pool = ranked.slice(0, maxSearches(total));
     for (let i = 0; i < pool.length && picked.length < total; i += 4) {
       const hits = await Promise.all(pool.slice(i, i + 4).map((c) => this.#find(c, signal)));
       for (const s of hits) {
         if (!s || picked.length >= total || known(s)) continue;
-        // höchstens zwei Songs je Künstler, beim Ausgangskünstler zwei zusätzliche
-        const max = first(s) === first(origin) ? 3 : 2;
+        // höchstens zwei Songs je Künstler (bei großen Playlists mehr), der Ausgangssong zählt nicht mit
+        const max = perArtist(total) + (first(s) === first(origin) ? 1 : 0);
         (picked.filter((p) => first(p) === first(s)).length < max ? picked : held).push(s);
       }
       progress(`${picked.length} von ${total} Songs gefunden …`);

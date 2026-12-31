@@ -2,7 +2,7 @@
   "id": "./",
   "name": "SuivusTwo",
   "short_name": "SuivusTwo",
-  "description": "Aus einem Spotify-Song wird eine Playlist mit 20 ähnlichen Songs.",
+  "description": "Aus einem Spotify-Song wird eine Playlist mit ähnlichen Songs.",
   "lang": "de",
   "start_url": "./",
   "scope": "./",

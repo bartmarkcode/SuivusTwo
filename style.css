@@ -90,6 +90,24 @@ header p { margin-top: 4px; }
 #login, #form { display: grid; gap: 14px; }
 #form label { margin-bottom: -8px; }
 
+#preview { display: flex; gap: 14px; align-items: center; }
+#preview img, #preview .nocover { flex: none; width: 112px; height: 112px; object-fit: cover; background: var(--raised); }
+#preview .text { min-width: 0; overflow-wrap: anywhere; }
+#preview .title { font-weight: 650; }
+#preview .title, #preview .artist { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#preview .artist { color: var(--muted); }
+
+#sizes { min-width: 0; margin: 0; padding: 0; border: 0; }
+#sizes legend { padding: 0; margin-bottom: 6px; }
+#sizes > div { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+#sizes label { position: relative; margin: 0; }
+#sizes input { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#sizes span { display: flex; align-items: center; justify-content: center; min-height: 48px; border: 1px solid var(--line); border-radius: 10px; font-variant-numeric: tabular-nums; }
+#sizes input:checked + span { border-color: var(--accent); background: var(--accent); color: #22150a; font-weight: 650; }
+#sizes input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 3px; }
+#sizes:disabled { opacity: .5; }
+#sizes:disabled input { cursor: default; }
+
 .bar { height: 3px; border-radius: 2px; background: var(--raised); overflow: hidden; }
 .bar i { display: block; width: 30%; height: 100%; background: var(--accent); animation: slide 1.6s ease-in-out infinite alternate; }
 @keyframes slide { from { transform: translateX(0); } to { transform: translateX(233%); } }

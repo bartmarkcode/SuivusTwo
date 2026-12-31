@@ -33,6 +33,9 @@ export function parseTrackId(text) {
   return m ? m[1] : null;
 }
 
+/** Sieht der Text nach einem Songlink aus? Kurzlinks können sich beim Auflösen noch als etwas anderes herausstellen. */
+export const isSongLink = (text) => parseTrackId(text) !== null || SHORT_LINK.test(text ?? "");
+
 export async function resolveTrackId(text, signal) {
   const id = parseTrackId(text);
   if (id) return id;

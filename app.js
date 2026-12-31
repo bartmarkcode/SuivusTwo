@@ -1,10 +1,10 @@
 import { CLIENT_ID } from "./config.js";
 import { AppError, isAbort } from "./net.js";
 import { Recommender } from "./recommender.js";
-import { LoginRequired, Spotify, isClientId, resolveTrackId } from "./spotify.js";
+import { LoginRequired, Spotify, isClientId, isSongLink, resolveTrackId } from "./spotify.js";
 
-const PLAYLIST_SIZE = 20;
 const PENDING = "suivustwo.pendingLink";
+const SIZE = "suivustwo.size";
 const $ = (id) => document.getElementById(id);
 
 // Zugleich die Redirect URI: der Ordner, in dem die App liegt
@@ -32,7 +32,7 @@ function refresh() {
   show("switch", loggedIn);
   show("install", !standalone());
   $("switch").disabled = $("openSetup").disabled = busy;
-  $("link").readOnly = busy;
+  $("link").readOnly = $("sizes").disabled = busy;
   if (!loggedIn) $("account").textContent = "Kein Spotify-Konto verbunden";
   $("empty").textContent = busy ? "Deine Playlist entsteht …\nLass die App so lange geöffnet."
     : loggedIn ? "So kommst du an den Link: Tippe in Spotify beim Song auf „…“, dann „Teilen“ und „Link kopieren“."
@@ -103,13 +103,13 @@ function picture(url) {
   return img;
 }
 
-function showResult(playlist, songs) {
+function showResult(playlist, songs, size) {
   const cover = https(songs[0].largeCover);
   $("cover").hidden = !cover;
   if (cover) $("cover").src = cover;
   $("name").textContent = playlist.name;
   $("info").textContent = `${songs.length} Songs, ${totalLength(songs.reduce((sum, s) => sum + s.durationMs, 0))}, jetzt in deiner Spotify-Bibliothek.`
-    + (songs.length < PLAYLIST_SIZE ? " Mehr passende waren nicht zu finden." : "");
+    + (songs.length < size ? " Mehr passende waren nicht zu finden." : "");
   $("open").href = playlist.url;
   $("songs").replaceChildren(...songs.map((s, i) => {
     const li = document.createElement("li");
@@ -122,6 +122,51 @@ function showResult(playlist, songs) {
   show("result", true);
 }
 
+// ---------- Vorschau des eingefügten Songs ----------
+
+let previewLink = ""; // Link, zu dem die Vorschau gehört
+let previewSong = null; // null, solange er noch lädt
+let previewTimer = 0;
+
+function showPreview(link, song) {
+  previewLink = link;
+  previewSong = song;
+  const text = el("div", "text");
+  if (song) text.append(el("div", "title", song.title), el("div", "artist", song.artists.join(", ")));
+  else text.append(el("div", "artist", "Song laden …"));
+  const image = picture(song?.largeCover ?? "");
+  image.loading = "eager";
+  $("preview").replaceChildren(image, text);
+  show("preview", link !== "");
+}
+
+async function updatePreview() {
+  clearTimeout(previewTimer);
+  const link = $("link").value.trim();
+  if (link === previewLink) return;
+  if (!isSongLink(link)) return showPreview("", null);
+  showPreview(link, null);
+  try {
+    // Nicht abbrechen, wenn sich der Link ändert: Dabei könnte eine erneuerte Anmeldung verloren gehen.
+    const song = await spotify.track(await resolveTrackId(link));
+    if (previewLink === link && !previewSong) showPreview(link, song);
+  } catch (e) {
+    if (previewLink !== link || previewSong) return;
+    showPreview("", null); // Was am Link nicht stimmt, erklärt „Playlist erstellen“.
+    if (e instanceof LoginRequired) { refresh(); error(describe(e)); }
+  }
+}
+
+// ---------- Anzahl der Songs ----------
+
+const sizeInputs = [...document.querySelectorAll("#sizes input")];
+const chosenSize = () => Number(sizeInputs.find((i) => i.checked).value);
+
+for (const input of sizeInputs) {
+  if (input.value === localStorage.getItem(SIZE)) input.checked = true;
+  input.addEventListener("change", () => localStorage.setItem(SIZE, input.value));
+}
+
 // ---------- Playlist erstellen ----------
 
 const limit = (s, max) => ([...s].length <= max ? s : [...s].slice(0, max - 1).join("") + "…");
@@ -130,6 +175,7 @@ async function create() {
   if (running) return;
   const link = $("link").value.trim();
   if (!link) return error("Füge zuerst einen Spotify-Songlink ein.");
+  const size = chosenSize();
   const cancel = running = new AbortController();
   const progress = (text) => { $("progress").textContent = text; };
   progress("Song laden …");
@@ -142,15 +188,17 @@ async function create() {
   let done = false;
   try {
     const { signal } = cancel;
-    const origin = await spotify.track(await resolveTrackId(link, signal), signal);
+    const origin = link === previewLink && previewSong ? previewSong : await spotify.track(await resolveTrackId(link, signal), signal);
+    showPreview(link, origin);
     progress(`Ähnliche Songs zu „${origin.title}“ suchen …`);
-    const songs = await recommender.build(origin, PLAYLIST_SIZE, progress, signal);
+    const songs = await recommender.build(origin, size, progress, signal);
     if (songs.length < 2) throw new AppError("Zu diesem Song wurden keine ähnlichen Songs gefunden. Es wurde keine Playlist angelegt. Versuche es mit einem bekannteren Song.");
     progress("Playlist in Spotify anlegen …");
     const playlist = await spotify.createPlaylist(limit("Ähnlich wie " + origin.title, 100),
       limit(`${songs.length} Songs, ausgehend von „${origin.title}“ von ${origin.artists.join(", ")}. Erstellt mit SuivusTwo.`, 300), songs, signal);
-    showResult(playlist, songs);
+    showResult(playlist, songs, size);
     $("link").value = "";
+    showPreview("", null);
     done = true;
   } catch (e) {
     if (!isAbort(e)) error(describe(e));
@@ -169,8 +217,9 @@ async function create() {
 
 $("form").addEventListener("submit", (e) => { e.preventDefault(); create(); });
 $("cancel").addEventListener("click", () => running?.abort());
+$("link").addEventListener("input", () => { clearTimeout(previewTimer); previewTimer = setTimeout(updatePreview, 250); });
 $("paste").addEventListener("click", async () => {
-  try { $("link").value = (await navigator.clipboard.readText()).trim(); error(null); }
+  try { $("link").value = (await navigator.clipboard.readText()).trim(); error(null); updatePreview(); }
   catch { error("Die App darf nicht auf die Zwischenablage zugreifen. Halte das Eingabefeld gedrückt und wähle „Einsetzen“."); }
 });
 $("loginButton").addEventListener("click", async () => {
@@ -237,7 +286,7 @@ async function start() {
   if (spotify.loggedIn) {
     $("link").value = sessionStorage.getItem(PENDING) ?? "";
     sessionStorage.removeItem(PENDING);
-    if (!problem) loadAccount();
+    if (!problem) { loadAccount(); updatePreview(); }
   }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {}); // nur für den Offline-Start nötig
 }
